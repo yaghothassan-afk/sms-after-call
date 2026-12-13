@@ -54,7 +54,8 @@ class _RulesScreenState extends State<RulesScreen> {
 
     final hasPerm = await _callSms.hasRequiredPermissions();
     if (!hasPerm) {
-      final granted = await _callSms.requestPermissions();
+      final grantedMap = await _callSms.requestPermissions();
+      final granted = (grantedMap['phone'] == true) && (grantedMap['sms'] == true);
       if (!granted) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -83,7 +84,7 @@ class _RulesScreenState extends State<RulesScreen> {
     } else {
       // حالت دستی: پاپ‌آپ انتخاب الگو
       final lastCall = await _callSms.getLastCall();
-      if (lastCall == null || (lastCall.number ?? '').isEmpty) {
+      if (lastCall == null || lastCall.number.isEmpty) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(content: Text('تماس اخیری پیدا نشد')),
@@ -93,7 +94,7 @@ class _RulesScreenState extends State<RulesScreen> {
         if (mounted) {
           await showAfterCallDialog(
             context,
-            phoneNumber: lastCall.number!,
+            phoneNumber: lastCall.number,
             contactName: lastCall.name,
           );
         }

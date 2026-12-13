@@ -1,18 +1,20 @@
 import 'dart:async';
-import 'package:call_log/call_log.dart' as call_log;
+import 'package:call_logs_plus/logs.dart';
 import 'package:flutter/services.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/message_template.dart';
+import '../models/recent_call.dart';
 import '../models/rule.dart';
 import 'storage_service.dart';
 
 class CallSmsService {
   final StorageService _storage = StorageService();
+  final CallLogsPlugin _callLogsPlugin = CallLogsPlugin();
 
   static const String _lastProcessedKey = 'last_processed_call_timestamp';
-  static const String _sentKeysKey = 'sent_sms_keys'; // جلوگیری از تکرار
+  static const String _sentKeysKey = 'sent_sms_keys';
   static const MethodChannel _smsChannel =
       MethodChannel('com.example.sms_after_call/sms');
   static const EventChannel _callEventChannel =
@@ -21,7 +23,6 @@ class CallSmsService {
   StreamSubscription? _callSubscription;
   Function(String number)? onCallEnded;
 
-  /// متن محدودیت پس‌زمینه (صریح)
   static const String backgroundLimitationNote =
       'تشخیص پایان تماس وقتی اپ Force Stop شده یا توسط سیستم اندروید از حافظه خارج شده باشد '
       'تضمین نمی‌شود. روی Android 10 به بعد محدودیت‌های پس‌زمینه شدید است. '
@@ -57,7 +58,8 @@ class CallSmsService {
 
   Future<String> getNativeBackgroundNote() async {
     try {
-      final n = await _smsChannel.invokeMethod<String>('getBackgroundLimitationNote');
+      final n =
+          await _smsChannel.invokeMethod<String>('getBackgroundLimitationNote');
       return n ?? backgroundLimitationNote;
     } catch (_) {
       return backgroundLimitationNote;
@@ -69,12 +71,9 @@ class CallSmsService {
       Permission.phone,
       Permission.sms,
     ].request();
-
-    // READ_CALL_LOG در بعضی نسخه‌ها جدا است
     try {
-      await Permission.phone.request();
+      await _callLogsPlugin.checkPermissions();
     } catch (_) {}
-
     return {
       'phone': statuses[Permission.phone]?.isGranted ?? false,
       'sms': statuses[Permission.sms]?.isGranted ?? false,
@@ -94,29 +93,120 @@ class CallSmsService {
     };
   }
 
-  Future<List<call_log.CallLogEntry>> getRecentRelevantCalls({int limit = 10}) async {
+  CallType? _parseType(dynamic raw) {
+    final s = (raw ?? '').toString().toLowerCase();
+    if (s.contains('incoming') || s.contains('ورود') || s == '1') {
+      return CallType.incoming;
+    }
+    if (s.contains('missed') || s.contains('از دست') || s == '3') {
+      return CallType.missed;
+    }
+    if (s.contains('outgoing') || s.contains('خروج') || s == '2') {
+      return CallType.outgoing;
+    }
+    return null;
+  }
+
+  int? _parseTimestamp(dynamic dateTime) {
+    if (dateTime == null) return null;
+    if (dateTime is int) return dateTime;
+    if (dateTime is DateTime) return dateTime.millisecondsSinceEpoch;
+    final s = dateTime.toString();
+    final asInt = int.tryParse(s);
+    if (asInt != null) return asInt;
     try {
-      final now = DateTime.now();
-      final from = now.subtract(const Duration(days: 2)).millisecondsSinceEpoch;
-      final entries = await call_log.CallLog.query(
-        dateFrom: from,
-        dateTo: now.millisecondsSinceEpoch,
+      return DateTime.parse(s).millisecondsSinceEpoch;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// خواندن لاگ تماس با call_logs_plus (جایگزین call_log)
+  Future<List<RecentCall>> getRecentRelevantCalls({int limit = 10}) async {
+    try {
+      try {
+        await _callLogsPlugin.checkPermissions();
+      } catch (_) {}
+
+      final completer = Completer<List<dynamic>>();
+      StreamSubscription? sub;
+      sub = _callLogsPlugin.getCallLogs('1w').listen(
+        (data) {
+          if (!completer.isCompleted) {
+            completer.complete(List<dynamic>.from(data as List));
+          }
+        },
+        onError: (e) {
+          if (!completer.isCompleted) completer.completeError(e);
+        },
       );
-      final relevant = entries.where((e) {
-        return e.callType == call_log.CallType.incoming ||
-            e.callType == call_log.CallType.missed ||
-            e.callType == call_log.CallType.outgoing;
-      }).toList();
-      relevant.sort((a, b) => (b.timestamp ?? 0).compareTo(a.timestamp ?? 0));
-      return relevant.take(limit).toList();
+
+      List<dynamic> rawList;
+      try {
+        rawList = await completer.future.timeout(
+          const Duration(seconds: 8),
+          onTimeout: () => <dynamic>[],
+        );
+      } finally {
+        await sub.cancel();
+      }
+
+      final mapped = <RecentCall>[];
+      for (final item in rawList) {
+        // پشتیبانی از هم Map و هم آبجکت‌های پکیج
+        String number = '';
+        String? name;
+        dynamic typeRaw;
+        dynamic dateRaw;
+        int? duration;
+
+        if (item is Map) {
+          number = (item['number'] ?? item['phoneNumber'] ?? '').toString();
+          name = item['name']?.toString();
+          typeRaw = item['type'] ?? item['callType'];
+          dateRaw = item['dateTime'] ?? item['timestamp'] ?? item['date'];
+          duration = int.tryParse((item['duration'] ?? '').toString());
+        } else {
+          try {
+            number = (item.number ?? '').toString();
+          } catch (_) {}
+          try {
+            name = item.name?.toString();
+          } catch (_) {}
+          try {
+            typeRaw = item.type;
+          } catch (_) {}
+          try {
+            dateRaw = item.dateTime;
+          } catch (_) {}
+          try {
+            duration = int.tryParse((item.duration ?? '').toString());
+          } catch (_) {}
+        }
+
+        if (number.isEmpty) continue;
+        final type = _parseType(typeRaw);
+        if (type == null) continue;
+
+        mapped.add(RecentCall(
+          number: number,
+          name: (name != null && name.isNotEmpty) ? name : null,
+          type: type,
+          timestamp: _parseTimestamp(dateRaw),
+          duration: duration,
+        ));
+      }
+
+      mapped.sort((a, b) => (b.timestamp ?? 0).compareTo(a.timestamp ?? 0));
+      return mapped.take(limit).toList();
     } catch (e) {
       // ignore: avoid_print
-      print('call log error: $e');
+      print('call logs error: $e');
       return [];
     }
   }
 
-  Future<call_log.CallLogEntry?> getLastCall() async {
+  Future<RecentCall?> getLastCall() async {
     final calls = await getRecentRelevantCalls(limit: 1);
     return calls.isNotEmpty ? calls.first : null;
   }
@@ -125,13 +215,14 @@ class CallSmsService {
     String number = phoneNumber.replaceAll(RegExp(r'[^\d+]'), '');
     if (number.startsWith('0') && number.length == 11) {
       number = '+98${number.substring(1)}';
-    } else if (number.startsWith('98') && !number.startsWith('+') && number.length >= 12) {
+    } else if (number.startsWith('98') &&
+        !number.startsWith('+') &&
+        number.length >= 12) {
       number = '+$number';
     }
     return number;
   }
 
-  /// کلید یکتا برای جلوگیری از ارسال تکراری (شماره + روز + نوع)
   String _dedupeKey(String number, {String? extra}) {
     final day = DateTime.now().toIso8601String().substring(0, 10);
     final n = normalizeNumber(number).replaceAll(RegExp(r'[^\d]'), '');
@@ -150,7 +241,6 @@ class CallSmsService {
     final key = _dedupeKey(number, extra: extra);
     if (!keys.contains(key)) {
       keys.add(key);
-      // نگه داشتن حداکثر ۲۰۰ کلید اخیر
       while (keys.length > 200) {
         keys.removeAt(0);
       }
@@ -210,7 +300,6 @@ class CallSmsService {
     }
   }
 
-  /// نتیجه ارسال با جزئیات خطا
   Future<SmsSendResult> sendSmsDetailed({
     required String phoneNumber,
     required String message,
@@ -227,7 +316,11 @@ class CallSmsService {
     }
 
     if (skipIfDuplicate && await wasAlreadySent(number, extra: dedupeExtra)) {
-      return SmsSendResult(false, 'قبلاً برای این شماره امروز ارسال شده (جلوگیری از تکرار)', duplicate: true);
+      return SmsSendResult(
+        false,
+        'قبلاً برای این شماره امروز ارسال شده (جلوگیری از تکرار)',
+        duplicate: true,
+      );
     }
 
     if (preferDirect) {
@@ -243,7 +336,10 @@ class CallSmsService {
       await markAsSent(number, extra: dedupeExtra);
       return SmsSendResult(true, 'اپ پیامک سیستم باز شد');
     }
-    return SmsSendResult(false, 'ارسال ناموفق — مجوز SMS یا محدودیت سیستم را بررسی کنید');
+    return SmsSendResult(
+      false,
+      'ارسال ناموفق — مجوز SMS یا محدودیت سیستم را بررسی کنید',
+    );
   }
 
   Future<bool> sendSms({
@@ -259,30 +355,15 @@ class CallSmsService {
     return r.success;
   }
 
-  CallType? _mapCallType(call_log.CallType? type) {
-    switch (type) {
-      case call_log.CallType.incoming:
-        return CallType.incoming;
-      case call_log.CallType.missed:
-        return CallType.missed;
-      case call_log.CallType.outgoing:
-        return CallType.outgoing;
-      default:
-        return null;
-    }
-  }
-
-  Future<Rule?> findMatchingRule(call_log.CallLogEntry call) async {
+  Future<Rule?> findMatchingRule(RecentCall call) async {
     final rules = await _storage.getRules();
     final enabledRules = rules.where((r) => r.isEnabled).toList();
     if (enabledRules.isEmpty) return null;
-
-    final ourType = _mapCallType(call.callType);
-    if (ourType == null) return null;
+    if (call.type == null) return null;
 
     for (final rule in enabledRules) {
-      if (!rule.callTypes.contains(ourType)) continue;
-      final number = call.number ?? '';
+      if (!rule.callTypes.contains(call.type)) continue;
+      final number = call.number;
       if (rule.excludedNumbers.any((ex) => number.contains(ex))) continue;
       return rule;
     }
@@ -292,45 +373,45 @@ class CallSmsService {
   Future<void> handleCallEnded(String number) async {
     final autoEnabled = await _storage.isAutoSendEnabled();
     if (!autoEnabled) return;
-
     if (await wasAlreadySent(number, extra: 'auto')) return;
 
     final calls = await getRecentRelevantCalls(limit: 5);
-    call_log.CallLogEntry? matched;
+    RecentCall? matched;
     final digits = number.replaceAll(RegExp(r'[^\d]'), '');
     for (final c in calls) {
-      final cn = (c.number ?? '').replaceAll(RegExp(r'[^\d]'), '');
+      final cn = c.number.replaceAll(RegExp(r'[^\d]'), '');
       if (cn.isNotEmpty && (cn.contains(digits) || digits.contains(cn))) {
         matched = c;
         break;
       }
     }
 
-    if (matched != null) {
-      if (await isAlreadyProcessed(matched.timestamp)) return;
-      final rule = await findMatchingRule(matched);
-      if (rule == null) {
-        await markAsProcessed(matched.timestamp);
-        return;
-      }
-      final templates = await _storage.getTemplates();
-      MessageTemplate? template;
-      try {
-        template = templates.firstWhere((t) => t.id == rule.templateId);
-      } catch (_) {}
-      if (template == null || template.body.isEmpty) {
-        await markAsProcessed(matched.timestamp);
-        return;
-      }
-      await sendSmsDetailed(
-        phoneNumber: number,
-        message: template.body,
-        dedupeExtra: 'auto-${rule.id}',
-      );
+    if (matched == null) return;
+    if (await isAlreadyProcessed(matched.timestamp)) return;
+
+    final rule = await findMatchingRule(matched);
+    if (rule == null) {
       await markAsProcessed(matched.timestamp);
-    } else {
-      // بدون لاگ تماس؛ فقط اگر الگو/قانون عمومی باشد نمی‌فرستیم مگر دکمه دستی
+      return;
     }
+
+    final templates = await _storage.getTemplates();
+    MessageTemplate? template;
+    try {
+      template = templates.firstWhere((t) => t.id == rule.templateId);
+    } catch (_) {}
+
+    if (template == null || template.body.isEmpty) {
+      await markAsProcessed(matched.timestamp);
+      return;
+    }
+
+    await sendSmsDetailed(
+      phoneNumber: number,
+      message: template.body,
+      dedupeExtra: 'auto-${rule.id}',
+    );
+    await markAsProcessed(matched.timestamp);
   }
 
   Future<List<String>> processAutoSend() async {
@@ -346,33 +427,37 @@ class CallSmsService {
 
     for (final call in calls) {
       if (await isAlreadyProcessed(call.timestamp)) continue;
+
       final rule = await findMatchingRule(call);
       if (rule == null) {
         await markAsProcessed(call.timestamp);
         continue;
       }
+
       final templates = await _storage.getTemplates();
       MessageTemplate? template;
       try {
         template = templates.firstWhere((t) => t.id == rule.templateId);
       } catch (_) {}
+
       if (template == null || template.body.isEmpty) {
         await markAsProcessed(call.timestamp);
         continue;
       }
-      final number = call.number ?? '';
-      if (number.isEmpty) {
+
+      if (call.number.isEmpty) {
         await markAsProcessed(call.timestamp);
         continue;
       }
+
       final r = await sendSmsDetailed(
-        phoneNumber: number,
+        phoneNumber: call.number,
         message: template.body,
         dedupeExtra: 'batch-${rule.id}',
       );
       results.add(r.success
-          ? 'ارسال به $number — ${r.message}'
-          : 'ناموفق $number — ${r.message}');
+          ? 'ارسال به ${call.number} — ${r.message}'
+          : 'ناموفق ${call.number} — ${r.message}');
       await markAsProcessed(call.timestamp);
     }
     return results;

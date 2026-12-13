@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../services/call_sms_service.dart';
+import '../models/rule.dart';
 
 class ScheduledScreen extends StatefulWidget {
   const ScheduledScreen({super.key});
@@ -25,18 +26,22 @@ class _ScheduledScreenState extends State<ScheduledScreen> {
       final calls = await _callSms.getRecentRelevantCalls(limit: 15);
       final list = calls.map((c) {
         String typeLabel = 'نامشخص';
-        switch (c.callType) {
+        switch (c.type) {
+          case CallType.incoming:
+            typeLabel = 'ورودی';
+            break;
+          case CallType.missed:
+            typeLabel = 'از دست رفته';
+            break;
+          case CallType.outgoing:
+            typeLabel = 'خروجی';
+            break;
           case null:
             typeLabel = 'نامشخص';
             break;
-          default:
-            final name = c.callType.toString().split('.').last;
-            if (name.contains('incoming')) typeLabel = 'ورودی';
-            else if (name.contains('missed')) typeLabel = 'از دست رفته';
-            else if (name.contains('outgoing')) typeLabel = 'خروجی';
         }
         return {
-          'number': c.number ?? 'نامشخص',
+          'number': c.number,
           'name': c.name,
           'type': typeLabel,
           'timestamp': c.timestamp,
@@ -157,7 +162,7 @@ class _ScheduledScreenState extends State<ScheduledScreen> {
                                   ),
                                   const SizedBox(height: 2),
                                   Text(
-                                    _formatTime(item['timestamp']),
+                                    _formatTime(item['timestamp'] as int?),
                                     style: TextStyle(
                                       fontSize: 12,
                                       color: Colors.grey[500],
@@ -167,7 +172,8 @@ class _ScheduledScreenState extends State<ScheduledScreen> {
                               ),
                             ),
                             Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 10, vertical: 4),
                               decoration: BoxDecoration(
                                 color: const Color(0xFFE3F2FD),
                                 borderRadius: BorderRadius.circular(20),

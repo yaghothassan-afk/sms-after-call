@@ -4,6 +4,7 @@ workflows:
     max_build_duration: 120
     environment:
       flutter: stable
+      java: 17
     scripts:
       - name: Get Flutter packages
         script: flutter packages pub get

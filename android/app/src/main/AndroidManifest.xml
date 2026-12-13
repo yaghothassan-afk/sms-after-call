@@ -1,13 +1,15 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- شبکه -->
     <uses-permission android:name="android.permission.INTERNET"/>
 
-    <!-- تشخیص وضعیت تماس و شماره (در صورت ارائه توسط سیستم) -->
+    <!-- تشخیص وضعیت تماس -->
     <uses-permission android:name="android.permission.READ_PHONE_STATE"/>
-    <!-- خواندن تاریخچه تماس برای پردازش دستی و تکمیل شماره -->
+    <!-- call_log 6.x برای simDisplayName / multi-SIM -->
+    <uses-permission android:name="android.permission.READ_PHONE_NUMBERS"/>
+    <!-- خواندن تاریخچه تماس -->
     <uses-permission android:name="android.permission.READ_CALL_LOG"/>
-    <!-- تماس خروجی (شماره گیرنده) -->
+    <uses-permission android:name="android.permission.WRITE_CALL_LOG"/>
+    <!-- شماره تماس خروجی -->
     <uses-permission android:name="android.permission.PROCESS_OUTGOING_CALLS"/>
 
     <!-- ارسال پیامک -->
@@ -15,13 +17,10 @@
     <uses-permission android:name="android.permission.READ_SMS"/>
     <uses-permission android:name="android.permission.RECEIVE_SMS"/>
 
-    <!-- اختیاری -->
     <uses-permission android:name="android.permission.CALL_PHONE"/>
 
     <!--
-      توجه: از Android 8+ BroadcastReceiver برای PHONE_STATE در Manifest
-      فقط وقتی پروسه اپ زنده است یا اخیراً فعال بوده، قابل‌اتکا است.
-      Force Stop = عدم دریافت رویداد.
+      محدودیت: تشخیص تماس در پس‌زمینه وقتی اپ Force Stop شده باشد تضمین نمی‌شود.
     -->
     <application
         android:label="پیامک بعد از تماس"
@@ -47,7 +46,6 @@
             </intent-filter>
         </activity>
 
-        <!-- Receiver برای تغییر وضعیت تماس؛ کارکرد پس‌زمینه تضمینی نیست -->
         <receiver
             android:name=".CallStateReceiver"
             android:exported="true"

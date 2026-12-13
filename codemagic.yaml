@@ -1,16 +1,33 @@
 workflows:
-  android-debug:
-    name: Flutter Android Debug APK
-    max_build_duration: 120
+  android-release:
+    name: Android Release APK
+    max_build_duration: 60
+    instance_type: mac_mini_m2
     environment:
-      flutter: stable
       java: 21
+      flutter: stable
+      vars:
+        PACKAGE_NAME: "com.example.sms_after_call"
     scripts:
-      - name: Flutter clean
-        script: flutter clean
+      - name: Set up local.properties
+        script: |
+          echo "flutter.sdk=$HOME/programs/flutter" > "$CM_BUILD_DIR/android/local.properties"
+          echo "sdk.dir=$ANDROID_SDK_ROOT" >> "$CM_BUILD_DIR/android/local.properties"
       - name: Get Flutter packages
-        script: flutter packages pub get
-      - name: Build Android debug APK
-        script: flutter build apk --debug
+        script: |
+          flutter pub get
+      - name: Flutter analyze (non-blocking)
+        script: |
+          flutter analyze || true
+      - name: Build APK (release)
+        script: |
+          flutter build apk --release
     artifacts:
       - build/app/outputs/flutter-apk/*.apk
+      - build/app/outputs/logs/*.log
+    publishing:
+      email:
+        recipients: []
+        notify:
+          success: false
+          failure: true

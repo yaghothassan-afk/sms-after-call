@@ -1,0 +1,15 @@
+## این فایل را کپی کنید به local.properties و مسیرها را اصلاح کنید
+## Copy this file to local.properties and set your paths
+
+# مسیر Android SDK
+sdk.dir=C:\\Users\\YOU\\AppData\\Local\\Android\\Sdk
+# sdk.dir=/Users/YOU/Library/Android/sdk
+# sdk.dir=/home/YOU/Android/Sdk
+
+# مسیر Flutter SDK (الزامی)
+flutter.sdk=C:\\flutter
+# flutter.sdk=/Users/YOU/flutter
+# flutter.sdk=/home/YOU/flutter
+
+flutter.versionName=1.0.0
+flutter.versionCode=1

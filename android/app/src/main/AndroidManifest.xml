@@ -1,0 +1,65 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- شبکه -->
+    <uses-permission android:name="android.permission.INTERNET"/>
+
+    <!-- تشخیص وضعیت تماس و شماره (در صورت ارائه توسط سیستم) -->
+    <uses-permission android:name="android.permission.READ_PHONE_STATE"/>
+    <!-- خواندن تاریخچه تماس برای پردازش دستی و تکمیل شماره -->
+    <uses-permission android:name="android.permission.READ_CALL_LOG"/>
+    <!-- تماس خروجی (شماره گیرنده) -->
+    <uses-permission android:name="android.permission.PROCESS_OUTGOING_CALLS"/>
+
+    <!-- ارسال پیامک -->
+    <uses-permission android:name="android.permission.SEND_SMS"/>
+    <uses-permission android:name="android.permission.READ_SMS"/>
+    <uses-permission android:name="android.permission.RECEIVE_SMS"/>
+
+    <!-- اختیاری -->
+    <uses-permission android:name="android.permission.CALL_PHONE"/>
+
+    <!--
+      توجه: از Android 8+ BroadcastReceiver برای PHONE_STATE در Manifest
+      فقط وقتی پروسه اپ زنده است یا اخیراً فعال بوده، قابل‌اتکا است.
+      Force Stop = عدم دریافت رویداد.
+    -->
+    <application
+        android:label="پیامک بعد از تماس"
+        android:name="${applicationName}"
+        android:icon="@drawable/ic_launcher"
+        android:roundIcon="@drawable/ic_launcher">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:theme="@style/LaunchTheme"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
+            android:hardwareAccelerated="true"
+            android:windowSoftInputMode="adjustResize">
+            <meta-data
+              android:name="io.flutter.embedding.android.NormalTheme"
+              android:resource="@style/NormalTheme"
+              />
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity>
+
+        <!-- Receiver برای تغییر وضعیت تماس؛ کارکرد پس‌زمینه تضمینی نیست -->
+        <receiver
+            android:name=".CallStateReceiver"
+            android:exported="true"
+            android:enabled="true">
+            <intent-filter android:priority="999">
+                <action android:name="android.intent.action.PHONE_STATE"/>
+                <action android:name="android.intent.action.NEW_OUTGOING_CALL"/>
+            </intent-filter>
+        </receiver>
+
+        <meta-data
+            android:name="flutterEmbedding"
+            android:value="2" />
+    </application>
+</manifest>
